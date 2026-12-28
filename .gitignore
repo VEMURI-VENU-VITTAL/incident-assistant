@@ -1,0 +1,7 @@
+__pycache__/
+.pytest_cache/
+.aws-sam/
+.venv/
+.env
+# May hold your Slack webhook URL
+samconfig.toml

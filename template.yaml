@@ -1,0 +1,114 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: AI incident-response assistant (logs -> Lambda -> LLM -> Slack)
+
+Parameters:
+  SlackWebhookUrl:
+    Type: String
+    NoEcho: true
+    Description: Slack incoming webhook URL
+  LlmProvider:
+    Type: String
+    Default: gemini
+    AllowedValues: [gemini, bedrock]
+    Description: Which LLM service to use
+  GeminiApiKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Needed only when LlmProvider is gemini
+  GeminiModel:
+    Type: String
+    Default: gemini-3.1-flash-lite
+  ModelId:
+    Type: String
+    Default: us.amazon.nova-2-lite-v1:0
+    Description: Bedrock model or inference profile ID
+
+Globals:
+  Function:
+    Runtime: python3.13
+    MemorySize: 256
+
+Resources:
+  # Small demo API that can be told to fail in five different ways
+  DemoAppFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: demo_app/
+      Handler: app.handler
+      Timeout: 10
+      LoggingConfig:
+        LogGroup: !Ref DemoAppLogs
+      Events:
+        Orders:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DemoApi
+            Path: /orders
+            Method: GET
+
+  DemoApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # The URL is public, and each failure causes one paid LLM call.
+      # A low rate limit keeps surprise costs small.
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 2
+        ThrottlingRateLimit: 1
+
+  DemoAppLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      RetentionInDays: 7
+
+  # Runs once for each batch of ERROR logs
+  DiagnoserFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: diagnoser/
+      Handler: handler.handler
+      Timeout: 60
+      LoggingConfig:
+        LogGroup: !Ref DiagnoserLogs
+      Environment:
+        Variables:
+          LLM_PROVIDER: !Ref LlmProvider
+          GEMINI_API_KEY: !Ref GeminiApiKey
+          GEMINI_MODEL: !Ref GeminiModel
+          MODEL_ID: !Ref ModelId
+          SLACK_WEBHOOK_URL: !Ref SlackWebhookUrl
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
+                - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*
+            - Effect: Allow
+              Action: logs:FilterLogEvents
+              Resource: !GetAtt DemoAppLogs.Arn
+      Events:
+        ErrorLogs:
+          Type: CloudWatchLogs
+          Properties:
+            LogGroupName: !Ref DemoAppLogs
+            FilterPattern: '{ $.level = "ERROR" }'
+
+  DiagnoserLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      RetentionInDays: 7
+
+Outputs:
+  OrdersUrl:
+    Description: Demo app URL. Add ?fail=db_timeout to break it.
+    Value: !Sub https://${DemoApi}.execute-api.${AWS::Region}.amazonaws.com/orders
+  DiagnoserLogGroup:
+    Description: Look here if no Slack message arrives
+    Value: !Ref DiagnoserLogs
