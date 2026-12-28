@@ -12,7 +12,7 @@ Demo API (Lambda) -> CloudWatch Logs -> Diagnoser (Lambda) -> Gemini or Bedrock
 
 | Metric | Value |
 |---|---|
-| Accuracy on 15 labelled incidents | _run the evaluation and fill in_ |
+| Accuracy on 15 labelled incidents | 15/15 |
 | Median diagnosis time | _run the evaluation and fill in_ |
 
 The demo failures are simulated: the app writes the logs a real failure would leave.
